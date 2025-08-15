@@ -240,6 +240,7 @@ static void patchlistaux (FuncState *fs, int list, int vtarget, int reg,
 ** jumps
 */
 static void dischargejpc (FuncState *fs) {
+  //fs->jpc 不等于NO_JUMP的时候才调用
   patchlistaux(fs, fs->jpc, fs->pc, NO_REG, fs->pc);
   fs->jpc = NO_JUMP;
 }
@@ -314,6 +315,36 @@ int luaK_codeABC (FuncState *fs, OpCode o, int a, int b, int c) {
   lua_assert(getBMode(o) != OpArgN || b == 0);
   lua_assert(getCMode(o) != OpArgN || c == 0);
   lua_assert(a <= MAXARG_A && b <= MAXARG_B && c <= MAXARG_C);
+
+  /*
+    
+    #define CREATE_ABC(o,a,b,c)	((cast(Instruction, o)<<POS_OP) \
+			| (cast(Instruction, a)<<POS_A) \
+			| (cast(Instruction, b)<<POS_B) \
+			| (cast(Instruction, c)<<POS_C))
+
+  
+        #define SIZE_C		9
+        #define SIZE_B		9
+        #define SIZE_Bx		(SIZE_C + SIZE_B)
+        #define SIZE_A		8
+        #define SIZE_Ax		(SIZE_C + SIZE_B + SIZE_A)
+
+        #define SIZE_OP		6
+
+        #define POS_OP		0
+
+        6
+        #define POS_A		(POS_OP + SIZE_OP)
+        14
+        #define POS_C		(POS_A + SIZE_A) 
+        23
+        #define POS_B		(POS_C + SIZE_C)
+        #define POS_Bx		POS_C
+        #define POS_Ax		POS_A
+  
+  */
+  // f->code[fs->pc] = i;
   return luaK_code(fs, CREATE_ABC(o, a, b, c));
 }
 
@@ -424,14 +455,22 @@ static void freeexps (FuncState *fs, expdesc *e1, expdesc *e2) {
 ** and try to reuse constants. Because some values should not be used
 ** as keys (nil cannot be a key, integer keys can collapse with float
 ** keys), the caller must provide a useful 'key' for indexing the cache.
+
+  因为有些值不应该用作键（nil不能作为键，整数键可以与浮点键折叠），
+  调用者必须提供一个有用的“键”来索引缓存
 */
 static int addk (FuncState *fs, TValue *key, TValue *v) {
   lua_State *L = fs->ls->L;
   Proto *f = fs->f;
+
+  //luaH_set 返回key 所在的值
   TValue *idx = luaH_set(L, fs->ls->h, key);  /* index scanner table */
   int k, oldsize;
+
+  //已经有值了？
   if (ttisinteger(idx)) {  /* is there an index there? */
     k = cast_int(ivalue(idx));
+    //必须区分浮点数和整数
     /* correct value? (warning: must distinguish floats from integers!) */
     if (k < fs->nk && ttype(&f->k[k]) == ttype(v) &&
                       luaV_rawequalobj(&f->k[k], v))
@@ -440,13 +479,30 @@ static int addk (FuncState *fs, TValue *key, TValue *v) {
   /* constant not found; create a new entry */
   oldsize = f->sizek;
   k = fs->nk;
-  /* numerical value does not need GC barrier;
-     table has no metatable, so it does not need to invalidate cache */
+  /* 
+     numerical value does not need GC barrier;
+     table has no metatable, so it does not need to invalidate cache 
+     数值不需要GC垒；表没有元表，所以不需要使缓存无效
+  */
   setivalue(idx, k);
+
+  //如果k > f->sizek
+  /*
+   #define luaM_growvector(L,v,nelems,size,t,limit,e) \
+          if ((nelems)+1 > (size)) \
+            ((v)=cast(t *, luaM_growaux_(L,v,&(size),sizeof(t),limit,e)))
+  */
   luaM_growvector(L, f->k, k, f->sizek, TValue, MAXARG_Ax, "constants");
   while (oldsize < f->sizek) setnilvalue(&f->k[oldsize++]);
 
-  
+  // TValue *k;  /* 函数使用的常量 constants used by the function */
+  /*
+      #define setobj(L,obj1,obj2) \
+    { TValue *io1=(obj1); *io1 = *(obj2); \
+      (void)L; checkliveness(L,io1); }
+
+      值拷贝
+  */
   setobj(L, &f->k[k], v);
   fs->nk++;
   luaC_barrier(L, f, v);
@@ -459,7 +515,11 @@ static int addk (FuncState *fs, TValue *key, TValue *v) {
 */
 int luaK_stringK (FuncState *fs, TString *s) {
   TValue o;
+
+  //setsvalue是个宏 把字符串转成GCObject类型后 把地址给到o的 gc指针 然后 o的类型变为字符串
   setsvalue(fs->ls->L, &o, s);
+
+  //字符串自己做key
   return addk(fs, &o, &o);  /* use string itself as key */
 }
 
@@ -567,17 +627,42 @@ void luaK_dischargevars (FuncState *fs, expdesc *e) {
       break;
     }
     case VINDEXED: {
+        //比如 print("hello world");
       OpCode op;
+      //不是K才会 fs->freereg--
       freereg(fs, e->u.ind.idx);
       if (e->u.ind.vt == VLOCAL) {  /* is 't' in a register? */
         freereg(fs, e->u.ind.t);
         op = OP_GETTABLE;
       }
       else {
+      
         lua_assert(e->u.ind.vt == VUPVAL);
         op = OP_GETTABUP;  /* 't' is in an upvalue */
       }
+      //e->u.ind.t 代表upvalue索引 比如_ENV
+      //e->u.ind.idx  代表 print的 索引 有可能是 256
+      // luaK_codeABC 返回fs->pc 也就是Proto 成员code中的位置
+
+      /*
+            POS_A = 6
+            POS_C = 14
+            POS_B = 23
+            #define CREATE_ABC(o,a,b,c)	((cast(Instruction, o)<<POS_OP) \
+            | (cast(Instruction, a)<<POS_A) \
+            | (cast(Instruction, b)<<POS_B) \
+            | (cast(Instruction, c)<<POS_C))
+      */
+
+      // GETTABUP        0 0 -1
+      // 其实 c 是256
+      // 其实就是a 初始化为0
       e->u.info = luaK_codeABC(fs, op, 0, e->u.ind.t, e->u.ind.idx);
+
+      //k变成 VRELOCABLE
+      //接下来就调用 exp2reg 函数 discharge2reg 函数
+      //把寄存器地址 给到指令的A位置上。 
+      //这样 在执行OP_GETTABUP 指令的时候 从 就是把 表中的值 放入了a的位置上
       e->k = VRELOCABLE;
       break;
     }
@@ -606,6 +691,8 @@ static void discharge2reg (FuncState *fs, expdesc *e, int reg) {
       break;
     }
     case VK: {
+      //reg = 1
+      //e->u.info = 2 常量索引
       luaK_codek(fs, reg, e->u.info);
       break;
     }
@@ -618,11 +705,23 @@ static void discharge2reg (FuncState *fs, expdesc *e, int reg) {
       break;
     }
     case VRELOCABLE: {
+
+      //根据e.u.info来获取Proto结构中的指令
       Instruction *pc = &getinstruction(fs, e);
+      /*
+       #define setarg(i,v,pos,size)	((i) = (((i)&MASK0(size,pos)) | \
+                ((cast(Instruction, v)<<pos)&MASK1(size,pos))))
+ 
+       #define SETARG_A(i,v)	setarg(i, v, POS_A, SIZE_A)
+      
+      */
       SETARG_A(*pc, reg);  /* instruction will put result in 'reg' */
       break;
     }
     case VNONRELOC: {
+
+      //到这里 reg= 2 e->u.info = 0
+      //也就是a = 2 b = 0 ,c = 0
       if (reg != e->u.info)
         luaK_codeABC(fs, OP_MOVE, reg, e->u.info, 0);
       break;
@@ -632,7 +731,7 @@ static void discharge2reg (FuncState *fs, expdesc *e, int reg) {
       return;  /* nothing to do... */
     }
   }
-  e->u.info = reg;
+  e->u.info = reg; //设置为寄存器
   e->k = VNONRELOC;
 }
 
@@ -703,9 +802,29 @@ static void exp2reg (FuncState *fs, expdesc *e, int reg) {
 ** lists) is in next available register.
 */
 void luaK_exp2nextreg (FuncState *fs, expdesc *e) {
+
   luaK_dischargevars(fs, e);
+
+  //VNONRELOC 才会调用
   freeexp(fs, e);
+
+  //fs->freereg += 1;  
   luaK_reserveregs(fs, 1);
+
+  //比如 进入
+  /*
+     function print1(args)
+        print(args)
+     end
+
+     内部 解析print到这里fs->freereg 变成2
+     首先调用args参数 parlist的时候 freereg 会+1
+     然后到这里变成2
+     所以进去后 给到A参数1了。
+
+     到args的时候freereg变成3了
+  */
+  //
   exp2reg(fs, e, fs->freereg - 1);
 }
 
@@ -744,10 +863,13 @@ void luaK_exp2anyregup (FuncState *fs, expdesc *e) {
 ** a constant.
 */
 void luaK_exp2val (FuncState *fs, expdesc *e) {
+
+ 
+  //init_exp的时候会初始化为NO_JUMP
   if (hasjumps(e))
     luaK_exp2anyreg(fs, e);
   else
-    luaK_dischargevars(fs, e);
+    luaK_dischargevars(fs, e); //e->k = VK 或者VNONRELOC  的时候会跳过
 }
 
 
@@ -755,6 +877,7 @@ void luaK_exp2val (FuncState *fs, expdesc *e) {
 ** Ensures final expression result is in a valid R/K index
 ** (that is, it is either in a register or in 'k' with an index
 ** in the range of R/K indices).
+   也就是说，它要么在寄存器中，要么在‘k’中，索引在R/ k个索引范围内
 ** Returns R/K index.
 */
 int luaK_exp2RK (FuncState *fs, expdesc *e) {
@@ -768,8 +891,14 @@ int luaK_exp2RK (FuncState *fs, expdesc *e) {
     case VK:
      vk:
       e->k = VK;
+      /* 
+          (x) | BITRK
+          this bit 1 means constant (0 means register)  
+          #define BITRK		(1 << (SIZE_B - 1))
+         
+      */
       if (e->u.info <= MAXINDEXRK)  /* constant fits in 'argC'? */
-        return RKASK(e->u.info);
+        return RKASK(e->u.info); //也就是放入k
       else break;
     default: break;
   }
@@ -779,6 +908,9 @@ int luaK_exp2RK (FuncState *fs, expdesc *e) {
 
 
 /*
+   lparser.c中
+   1. 解析函数名后调用 ，var 就是函数名，ex就是函数的指令信息
+   
 ** Generate code to store result of expression 'ex' into variable 'var'.
 */
 void luaK_storevar (FuncState *fs, expdesc *var, expdesc *ex) {
@@ -795,12 +927,25 @@ void luaK_storevar (FuncState *fs, expdesc *var, expdesc *ex) {
     }
     case VINDEXED: {
       OpCode op = (var->u.ind.vt == VLOCAL) ? OP_SETTABLE : OP_SETTABUP;
+
+      //如果是方法的话 那么这里的ex就代表body
+      //返回 寄存器索引
+
+      //e 就是当前主函数的 空闲函数寄存器 -1
+      //因为到这边的时候ex有可能已经是VNONRELOC类型 所以就直接返回了
       int e = luaK_exp2RK(fs, ex);
+
+      //var->u.ind.t 表的索引
+      //var->u.ind.idx 因为是从K来的 常量的索引 如果是VK 那就有可能是256 
+      //e 就是函数对应的寄存器索引
+      //SETTABUP        0 -1 0
       luaK_codeABC(fs, op, var->u.ind.t, var->u.ind.idx, e);
       break;
     }
     default: lua_assert(0);  /* invalid var kind to store */
   }
+
+  //内部会freereg -- 
   freeexp(fs, ex);
 }
 
@@ -947,8 +1092,21 @@ static void codenot (FuncState *fs, expdesc *e) {
 */
 void luaK_indexed (FuncState *fs, expdesc *t, expdesc *k) {
   lua_assert(!hasjumps(t) && (vkisinreg(t->k) || t->k == VUPVAL));
+
+  //比如 _ENV的索引
   t->u.ind.t = t->u.info;  /* register or upvalue index */
-  t->u.ind.idx = luaK_exp2RK(fs, k);  /* R/K index for key */
+
+  /*
+    k如果是VK类型 那么已经放入proto的k中，
+    
+    this bit 1 means constant (0 means register)  
+    #define BITRK		(1 << (SIZE_B - 1))
+  
+    内部会 #define RKASK(x)	((x) | BITRK)
+  */
+  t->u.ind.idx = luaK_exp2RK(fs, k);  /* key常量索引 R/K index for key */
+
+  //很关键 因为在 luaK_dischargevars中会判断 如果是VUPVAL 操作码就会 变成 OP_GETTABUP
   t->u.ind.vt = (t->k == VUPVAL) ? VUPVAL : VLOCAL;
   t->k = VINDEXED;
 }

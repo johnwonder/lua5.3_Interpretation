@@ -643,6 +643,8 @@ static void pushclosure (lua_State *L, Proto *p, UpVal **encup, StkId base,
   LClosure *ncl = luaF_newLclosure(L, nup);
   ncl->p = p;
   setclLvalue(L, ra, ncl);  /* anchor new closure in stack */
+
+  //主函数的的upval 是通过lua_load 函数内部放入进去的
   for (i = 0; i < nup; i++) {  /* fill in its upvalues */
     if (uv[i].instack)  /* upvalue refers to local variable? */
       ncl->upvals[i] = luaF_findupval(L, base + uv[i].idx);
@@ -763,7 +765,7 @@ void luaV_finishOp (lua_State *L) {
   i = *(ci->u.l.savedpc++); \
   if (L->hookmask & (LUA_MASKLINE | LUA_MASKCOUNT)) \
     Protect(luaG_traceexec(L)); \
-  ra = RA(i); /* WARNING: any stack reallocation invalidates 'ra' */ \
+  ra = RA(i); /* 获取当前指令对应的寄存器索引 WARNING: any stack reallocation invalidates 'ra' */ \
   lua_assert(base == ci->u.l.base); \
   lua_assert(base <= L->top && L->top < L->stack + L->stacksize); \
 }
@@ -800,7 +802,25 @@ void luaV_execute (lua_State *L) {
  newframe:  /* reentry point when frame changes (call/return) */
   lua_assert(ci == L->ci);
   cl = clLvalue(ci->func);  /* local reference to function's closure */
+
+  //常量表
   k = cl->p->k;  /* local reference to function's constant table */
+
+  //lua函数的基地址
+  /*
+    union {
+    struct {  
+      StkId base;   base for this function 其指向了Lua闭包实例的下⼀个栈位置 
+      const Instruction *savedpc;  指向了Proto结构的code列表中的第⼀个指令 
+    } l;
+    struct {  
+      lua_KFunction k;  
+      ptrdiff_t old_errfunc;
+      lua_KContext ctx;  
+    } c;
+  } u;
+  
+  */
   base = ci->u.l.base;  /* local copy of function's base */
   /* main loop of interpreter */
   for (;;) {
@@ -811,11 +831,31 @@ void luaV_execute (lua_State *L) {
     vmfetch();
     vmdispatch (GET_OPCODE(i)) {
       vmcase(OP_MOVE) {
+
+        //取base+b地址的参数 放到ra上
+
+        //比如
+
+        /*
+          function print1(args)
+            print(args)
+          end
+
+          解析到到args的时候
+          会生成一个OP_MOVE指令
+          比如a = 2,b =0
+          那么此时就是把base+b处的数据 放入base+2处        
+        */
         setobjs2s(L, ra, RB(i));
         vmbreak;
       }
       vmcase(OP_LOADK) {
+
+        //从k中获取常量
         TValue *rb = k + GETARG_Bx(i);
+
+        //把常量放入ra中
+        //#define RA(i)	(base+GETARG_A(i))
         setobj2s(L, ra, rb);
         vmbreak;
       }
@@ -845,9 +885,65 @@ void luaV_execute (lua_State *L) {
       }
       vmcase(OP_GETTABUP) {
 
-        //从
+        //获取指令中的 b   代表的值
+        //lua_load中 把全局表放入了 cl->upvals
+        // setobj(L, f->upvals[0]->v, gt);//设置为
+        /*
+
+          //i右移23位 
+         // //0取反后 左移9位 然后 再取反 也就是把低9位全部变为1
+         #define getarg(i,pos,size)	(cast(int, ((i)>>pos) & MASK1(size,0)))
+         
+        
+         #define MASK1(n,p)	((~((~(Instruction)0)<<(n)))<<(p))
+
+
+         #define GETARG_B(i)	getarg(i, POS_B, SIZE_B)
+
+          #define SIZE_C		9
+          #define SIZE_B		9
+          #define SIZE_Bx		(SIZE_C + SIZE_B)
+          #define SIZE_A		8
+        
+          #define SIZE_OP		6
+
+          #define POS_OP		0
+          //6
+          #define POS_A		(POS_OP + SIZE_OP)
+
+          //14
+          #define POS_C		(POS_A + SIZE_A) 
+
+          // 23
+          #define POS_B		(POS_C + SIZE_C)
+        
+
+          1       [3]     CLOSURE         0 0     ; 0x55ea551b5e00
+          2       [1]     SETTABUP        0 -1 0  ; _ENV "print1"
+          3       [6]     CLOSURE         0 1     ; 0x55ea551b61a0
+          4       [5]     SETTABUP        0 -2 0  ; _ENV "second"
+          5       [9]     GETTABUP        0 0 -1  ; _ENV "print1"
+          6       [9]     LOADK           1 -3    ; "hello"
+          7       [9]     CALL            0 2 1
+          8       [9]     RETURN          0 1
+
+
+          function <add.lua:1,3> (4 instructions at 0x55ea551b5e00)
+          1 param, 3 slots, 1 upvalue, 1 local, 1 constant, 0 functions
+                  1       [2]     GETTABUP        1 0 -1  ; _ENV "print"
+                  2       [2]     MOVE            2 0
+                  3       [2]     CALL            1 2 1
+                  4       [3]     RETURN          0 1
+        */
         TValue *upval = cl->upvals[GETARG_B(i)]->v;
+
+        //从k中获取 常量 比如print常量
         TValue *rc = RKC(i);
+
+        //#define RA(i)	(base+GETARG_A(i))
+        //获取表中 rc键 代表的函数的地址 放入ra中
+        //ra 中就是  base+参数A
+        //因为在生成OP_GETTABUP的时候 discharge2reg 函数内部会把空闲寄存器索引放入A参数上
         gettableProtected(L, upval, rc, ra);
         vmbreak;
       }
@@ -858,9 +954,16 @@ void luaV_execute (lua_State *L) {
         vmbreak;
       }
       vmcase(OP_SETTABUP) {
+
+        //比如定义一个 function print(){ }
+        //a 就是全局表的索引
         TValue *upval = cl->upvals[GETARG_A(i)]->v;
+        //b就是 常量 key
         TValue *rb = RKB(i);
-        TValue *rc = RKC(i);
+
+        //c里包含了函数 寄存器索引 是base + 索引
+        //这里的rc保存的可以看做是生成函数的指令luaK_codeABx(fs, OP_CLOSURE, 0, fs->np - 1) 返回的值
+        TValue *rc = RKC(i); //如果是放入k的 那么就是k+ 索引 ，否则就是base+ 索引
         settableProtected(L, upval, rb, rc);
         vmbreak;
       }
@@ -1140,7 +1243,7 @@ void luaV_execute (lua_State *L) {
         vmbreak;
       }
       vmcase(OP_CALL) {
-        int b = GETARG_B(i);
+        int b = GETARG_B(i); //b 2
         int nresults = GETARG_C(i) - 1;
         if (b != 0) L->top = ra+b;  /* else previous instruction set top */
         if (luaD_precall(L, ra, nresults)) {  /* C function? */
@@ -1149,7 +1252,7 @@ void luaV_execute (lua_State *L) {
           Protect((void)0);  /* update 'base' */
         }
         else {  /* Lua function */
-          ci = L->ci;
+          ci = L->ci; //此时ci指向新的
           goto newframe;  /* restart luaV_execute over new Lua function */
         }
         vmbreak;
@@ -1295,8 +1398,22 @@ void luaV_execute (lua_State *L) {
         vmbreak;
       }
       vmcase(OP_CLOSURE) {
+
+        /*
+          如果一个lua文件中定义了两个函数
+
+          那么在第二个函数执行这个指令的时候 其实也是放在相同的ra位置上
+
+          因为在第一个函数定义完后 会执行SETTABUP 把ra上的函数地址拷贝到表中对应的键上
+        */
+
+        //#define RA(i)	(base+GETARG_A(i))
+        //此时ra就是 根据 A 获取的寄存器索引
+        //根据指令 获取当前函数的p
         Proto *p = cl->p->p[GETARG_Bx(i)];
         LClosure *ncl = getcached(p, cl->upvals, base);  /* cached closure */
+
+        //把LClosure函数放入ra这个寄存器中
         if (ncl == NULL)  /* no match? */
           pushclosure(L, p, cl->upvals, base, ra);  /* create a new one */
         else

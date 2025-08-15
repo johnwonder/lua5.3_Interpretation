@@ -714,6 +714,8 @@ LUALIB_API int luaL_loadfilex (lua_State *L, const char *filename,
   }
   else {
     lua_pushfstring(L, "@%s", filename);
+    //这时候L->top-1 就是文件名字
+
     lf.f = fopen(filename, "r");
     if (lf.f == NULL) return errfile(L, "open", fnameindex);
   }
@@ -735,6 +737,37 @@ LUALIB_API int luaL_loadfilex (lua_State *L, const char *filename,
     lua_settop(L, fnameindex);  /* ignore results from 'lua_load' */
     return errfile(L, "read", fnameindex);
   }
+  //很重要 fnameindex = 1
+
+  //本来L->top -2 是 文件名 比如@add.lua的
+  //#define lua_remove(L,idx)	(lua_rotate(L, (idx), -1), lua_pop(L, 1))
+  //#define lua_pop(L,n)		lua_settop(L, -(n)-1)
+
+  /*
+          LUA_API void lua_settop (lua_State *L, int idx) {
+        StkId func = L->ci->func;
+        lua_lock(L);
+        if (idx >= 0) {
+          api_check(L, idx <= L->stack_last - (func + 1), "new top too large");
+          while (L->top < (func + 1) + idx)
+            setnilvalue(L->top++);
+          L->top = (func + 1) + idx;
+        }
+        else {
+          api_check(L, -(idx+1) <= (L->top - (func + 1)), "invalid new top");
+          L->top += idx+1;  
+        }
+        lua_unlock(L);
+      }
+  */
+
+  //这时候 lua_rotate 内部 indexAddr获取到的是文件名
+
+  //内部先把文件名和函数地址交换
+  //文件名原来在L->top -2的位置， 函数原来在L->top - 1的位置，
+  //交换后文件名在L->top -1的位置， 函数在L->top - 2的位置，
+  //然后再 L->top += -1 也就是 L->top 指向 L->top-1的位置 
+  //所以这时候L->top 就是文件名了、。。。。。
   lua_remove(L, fnameindex);
   return status;
 }

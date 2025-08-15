@@ -45,7 +45,11 @@ enum OpMode {iABC, iABx, iAsBx, iAx};  /* basic instruction format */
 
 #define POS_OP		0
 #define POS_A		(POS_OP + SIZE_OP)
-#define POS_C		(POS_A + SIZE_A)
+
+// 6 +  8  
+#define POS_C		(POS_A + SIZE_A) 
+
+// 6+8 = 14 + 9
 #define POS_B		(POS_C + SIZE_C)
 #define POS_Bx		POS_C
 #define POS_Ax		POS_A
@@ -77,6 +81,10 @@ enum OpMode {iABC, iABx, iAsBx, iAx};  /* basic instruction format */
 
 
 /* creates a mask with 'n' 1 bits at position 'p' */
+
+// 取反 变1 左移9位 然后再取反 低9位变1  然后再左移23位
+
+//操作码的话 取反 变1 左移6位 然后再取反 低6位变1
 #define MASK1(n,p)	((~((~(Instruction)0)<<(n)))<<(p))
 
 /* creates a mask with 'n' 0 bits at position 'p' */
@@ -87,10 +95,23 @@ enum OpMode {iABC, iABx, iAsBx, iAx};  /* basic instruction format */
 */
 
 #define GET_OPCODE(i)	(cast(OpCode, ((i)>>POS_OP) & MASK1(SIZE_OP,0)))
+
+
 #define SET_OPCODE(i,o)	((i) = (((i)&MASK0(SIZE_OP,POS_OP)) | \
 		((cast(Instruction, o)<<POS_OP)&MASK1(SIZE_OP,POS_OP))))
 
 #define getarg(i,pos,size)	(cast(int, ((i)>>pos) & MASK1(size,0)))
+
+/*
+  #define SETARG_B(i,v)	setarg(i, v, POS_B, SIZE_B)
+
+  SIZE_B = 9
+  POS_B = 23
+
+  也就是先 把pos 23 的清零 然后 再 与 指令 
+
+  然后再 与上当前参数B
+*/
 #define setarg(i,v,pos,size)	((i) = (((i)&MASK0(size,pos)) | \
                 ((cast(Instruction, v)<<pos)&MASK1(size,pos))))
 

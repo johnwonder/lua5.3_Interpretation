@@ -390,7 +390,7 @@ int luaD_poscall (lua_State *L, CallInfo *ci, StkId firstResult, int nres) {
     L->oldpc = ci->previous->u.l.savedpc;  /* 'oldpc' for caller function */
   }
   res = ci->func;  /* res == final position of 1st result */
-  L->ci = ci->previous;  /* back to caller */
+  L->ci = ci->previous;  /*返回给调用者 back to caller */
   /* move results to proper place */
   //把第一个结果 放入res的位置
   return moveresults(L, firstResult, res, nres, wanted);
@@ -435,6 +435,7 @@ int luaD_precall (lua_State *L, StkId func, int nresults) {
       checkstackp(L, LUA_MINSTACK, func);  /* ensure minimum stack size */
       
       //新的一个CallInfo
+      //这时候L->ci 即指向了这个ci
       ci = next_ci(L);  /* now 'enter' new function */
 
       //nresults ：调用module方法的时候是1
@@ -479,10 +480,10 @@ int luaD_precall (lua_State *L, StkId func, int nresults) {
 
       //比如 luaY_parser 的时候创建的 LClosure 对象
       Proto *p = clLvalue(func)->p;
-      int n = cast_int(L->top - func) - 1;  /* number of real arguments */
+      int n = cast_int(L->top - func) - 1;  /* 真实的参数个数 number of real arguments */
 
       //在lparser open_func的时候 会初始化为2
-      int fsize = p->maxstacksize;  /* frame size */
+      int fsize = p->maxstacksize;  /* 为啥是3？？ frame size */
       checkstackp(L, fsize, func);
 
       //在Lua源码中，Proto结构体的is_vararg字段用于标识函数的可变参数特性

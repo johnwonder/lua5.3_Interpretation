@@ -10,7 +10,11 @@
 #include "lobject.h"
 #include "lzio.h"
 
-
+/*
+  为什么取257开始？由于有很多token类型(主要是单个字符
+  就能表示的token) 是直接通过ascii码来表示的，
+  为了避免和ascii码冲突，因此这里直接从257开始。
+*/
 #define FIRST_RESERVED	257
 
 
@@ -42,11 +46,13 @@ enum RESERVED {
 
 /*
   整数，浮点数，字符串中的一种
+  在众多的类型中，只有几种需要保存值到token实例中，
+  他们分别是TK_NAME,TK_FLOAT,TK_INT和TK_STRING
 */
 typedef union {
-  lua_Number r;
-  lua_Integer i;
-  TString *ts;
+  lua_Number r; //存放浮点型数据，
+  lua_Integer i; //存放整型数据
+  TString *ts; //存放标识符和字符串的值
 } SemInfo;  /* 语义信息 semantics information */
 
 
@@ -77,7 +83,7 @@ typedef struct LexState {
   Table *h;  /* to avoid collection/reuse strings */
   struct Dyndata *dyd;  /* dynamic structures used by the parser */
   TString *source;  /* current source name */
-  TString *envn;  /* environment variable name */
+  TString *envn;  /* 环境变量名称 比如_ENV 在luaX_setinput 方法中赋值 environment variable name */
 } LexState;
 
 

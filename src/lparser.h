@@ -107,22 +107,22 @@ typedef struct Dyndata {
 struct BlockCnt;  /* defined in lparser.c */
 
 
-/* state needed to generate code for a given function */
+/*为给定函数生成代码所需的状态 state needed to generate code for a given function */
 typedef struct FuncState {
-  Proto *f;  /* current function header */
+  Proto *f;  /* 最终存储的函数内容 current function header */
   struct FuncState *prev;  /* enclosing function */
   struct LexState *ls;  /* lexical state */
-  struct BlockCnt *bl;  /* chain of current blocks */
-  int pc;  /* next position to code (equivalent to 'ncode') */
-  int lasttarget;   /* 'label' of last 'jump label' */
+  struct BlockCnt *bl;  /* 多个代码块 chain of current blocks */
+  int pc;  /* 当前解析位置 next position to code (equivalent to 'ncode') */
+  int lasttarget;   /* 上一步解析的位置 'label' of last 'jump label' */
   int jpc;  /* list of pending jumps to 'pc' */
-  int nk;  /* number of elements in 'k' */
+  int nk;  /* 常量的数量 number of elements in 'k' */
   int np;  /* number of elements in 'p' */
   int firstlocal;  /* index of first local var (in Dyndata array) */
-  short nlocvars;  /* number of elements in 'f->locvars' */
-  lu_byte nactvar;  /* number of active local variables */
-  lu_byte nups;  /* number of upvalues */
-  lu_byte freereg;  /* first free register */
+  short nlocvars;  /* 局部变量的数量 number of elements in 'f->locvars' */
+  lu_byte nactvar;  /* 当前代码块使用的局部变量数 number of active local variables */
+  lu_byte nups;  /* 上值的数量 number of upvalues */
+  lu_byte freereg;  /* 第一个空闲寄存器索引 first free register */
 } FuncState;
 
 

@@ -60,6 +60,10 @@ const char lua_ident[] =
 static TValue *index2addr (lua_State *L, int idx) {
   CallInfo *ci = L->ci;
   if (idx > 0) {
+
+    //stack_init 的时候会初始化为ci->func = L1->top;
+
+
     TValue *o = ci->func + idx;
     api_check(L, idx <= ci->top - (ci->func + 1), "unacceptable index");
     if (o >= L->top) return NONVALIDVALUE;
@@ -195,7 +199,9 @@ LUA_API void lua_settop (lua_State *L, int idx) {
 static void reverse (lua_State *L, StkId from, StkId to) {
   for (; from < to; from++, to--) {
     TValue temp;
+
     setobj(L, &temp, from);
+
     setobjs2s(L, from, to);
     setobj2s(L, to, &temp);
   }
@@ -209,13 +215,27 @@ static void reverse (lua_State *L, StkId from, StkId to) {
 LUA_API void lua_rotate (lua_State *L, int idx, int n) {
   StkId p, t, m;
   lua_lock(L);
+
+  //函数
   t = L->top - 1;  /* end of stack segment being rotated */
+
+  //比如 idx =1 n= -1
+  //比如文件名
   p = index2addr(L, idx);  /* start of segment */
   api_checkstackindex(L, idx, p);
   api_check(L, (n >= 0 ? n : -n) <= (t - p + 1), "invalid 'n'");
+  
+  //p - n - 1 = 文件地址 + 1 - 1 还是文件地址
   m = (n >= 0 ? t - n : p - n - 1);  /* end of prefix */
+
+
   reverse(L, p, m);  /* reverse the prefix with length 'n' */
+
+  //这时候 m+1 是函数地址，t是函数
   reverse(L, m + 1, t);  /* reverse the suffix */
+
+  //p是文件 t是函数
+  //所以交换了
   reverse(L, p, t);  /* reverse the entire segment */
   lua_unlock(L);
 }

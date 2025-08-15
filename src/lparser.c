@@ -147,8 +147,19 @@ static void init_exp (expdesc *e, expkind k, int i) {
   e->u.info = i;
 }
 
+/**
+ *  变量名s放入 proto的k 中
+ *  此时proto 还是进入函数前的函数的proto
+    init_exp会把expdesc的 t 和 f 初始化一样
 
+    就是把key这个代表table的键的expdesc变成VK 类型 
+    然后把varname这个字符串在proto->k常量池的索引给到它
+    的u.info字段上
+ */
 static void codestring (LexState *ls, expdesc *e, TString *s) {
+
+  // VK,  /* constant in 'k'; info = index of constant in 'k' */
+  // luaK_stringK 返回索引
   init_exp(e, VK, luaK_stringK(ls->fs, s));
 }
 
@@ -160,12 +171,16 @@ static void checkname (LexState *ls, expdesc *e) {
 
 static int registerlocalvar (LexState *ls, TString *varname) {
   FuncState *fs = ls->fs;
+
+  //获取当前函数的Proto
   Proto *f = fs->f;
   int oldsize = f->sizelocvars;
   luaM_growvector(ls->L, f->locvars, fs->nlocvars, f->sizelocvars,
                   LocVar, SHRT_MAX, "local variables");
   while (oldsize < f->sizelocvars)
     f->locvars[oldsize++].varname = NULL;
+
+  //放入proto的局部变量列表里
   f->locvars[fs->nlocvars].varname = varname;
   luaC_objbarrier(ls->L, f, varname);
   return fs->nlocvars++;
@@ -224,7 +239,11 @@ static int searchupvalue (FuncState *fs, TString *name) {
   return -1;  /* not found */
 }
 
-
+/*
+  主函数是在mainfunc中直接调用初始化的 此时name指向ls->envn
+  函数内部去找比如print的变量名的时候会去主函数的upvalue找
+  找到后 不会VVOID 所以会初始化这个函数的upvalue
+*/
 static int newupvalue (FuncState *fs, TString *name, expdesc *v) {
   Proto *f = fs->f;
   int oldsize = f->sizeupvalues;
@@ -278,14 +297,30 @@ static void singlevaraux (FuncState *fs, TString *n, expdesc *var, int base) {
         markupval(fs, v);  /* local will be used as an upval */
     }
     else {  /* not found as local at current level; try upvalues */
+
+      //比如找到_ENV  idx就是0
       int idx = searchupvalue(fs, n);  /* try existing upvalues */
       if (idx < 0) {  /* not found? */
+
+        //比如 在函数内部 找的时候 那么 这时候去找主函数 那么返回var的k就是VUPVAL
+        //这时候 就会进入newupvalue 初始化当前函数的upvalue
+        //然后等到pushclosure的时候 就会把主函数的upvalue放入进去
         singlevaraux(fs->prev, n, var, 0);  /* try upper levels */
         if (var->k == VVOID)  /* not found? */
           return;  /* it is a global */
         /* else was LOCAL or UPVAL */
         idx  = newupvalue(fs, n, var);  /* will be a new upvalue */
       }
+
+      /*
+        static void init_exp (expdesc *e, expkind k, int i) {
+              e->f = e->t = NO_JUMP;
+              e->k = k;
+              e->u.info = i;
+        }
+      
+      */
+      //  VUPVAL,  /* upvalue variable; info = index of upvalue in 'upvalues' */
       init_exp(var, VUPVAL, idx);  /* new or old upvalue */
     }
   }
@@ -298,9 +333,35 @@ static void singlevar (LexState *ls, expdesc *var) {
   singlevaraux(fs, varname, var, 1);
   if (var->k == VVOID) {  /* global name? */
     expdesc key;
+
+    ////从全局环境变量中获取
+    // VUPVAL,  /* upvalue variable; info = index of upvalue in 'upvalues' */
+    //最终把idx索引放入var中 k变成VUPVAL init_exp(var, VUPVAL, idx);  /* new or old upvalue */
+    
+
+    //比如定义了print函数 那么 这里索引就是0
+    //这里是ls->envn
     singlevaraux(fs, ls->envn, var, 1);  /* get environment variable */
+ 
+
     lua_assert(var->k != VVOID);  /* this one must exist */
+
+    //变量名 varname放入 proto的k 中
+    //init_exp 的时候 会把expdesc的 t 和 f 初始化一样
+
+    //就是把key这个表的键的expdesc   变成VK 类型 然后把varname这个字符串在常量池的索引给到它
     codestring(ls, &key, varname);  /* key is variable name */
+
+
+    //进入函数前
+    //key  的 k = VK
+    //var 就是 _ENV  k = VUPVAL
+ 
+    //luaK_indexed 函数把var 的k 变成 VINDEXED
+    //那么当前如果是函数调用，比如print("hello") 就会进入luaK_exp2nextreg
+    //最终调用 discharge2reg 把freereg位置 放入A参数
+
+    //其实也就是把表中存放的函数位置也就是放在C参数上的地址 放入A参数代表的寄存器上
     luaK_indexed(fs, var, &key);  /* env[varname] */
   }
 }
@@ -316,6 +377,7 @@ static void adjust_assign (LexState *ls, int nvars, int nexps, expdesc *e) {
     if (extra > 1) luaK_reserveregs(fs, extra-1);
   }
   else {
+    //luaK_exp2nextreg 内部会生成指令
     if (e->k != VVOID) luaK_exp2nextreg(fs, e);  /* close last expression */
     if (extra > 0) {
       int reg = fs->freereg;
@@ -503,6 +565,8 @@ static Proto *addprototype (LexState *ls) {
   lua_State *L = ls->L;
   FuncState *fs = ls->fs;
   Proto *f = fs->f;  /* prototype of current function */
+
+  /*扩大 f->p*/
   if (fs->np >= f->sizep) {
     int oldsize = f->sizep;
     luaM_growvector(L, f->p, fs->np, f->sizep, Proto *, MAXARG_Bx, "functions");
@@ -523,11 +587,61 @@ static Proto *addprototype (LexState *ls) {
 ** The OP_CLOSURE instruction must use the last available register,
 ** so that, if it invokes the GC, the GC knows which registers
 ** are in use at that time.
+   在父函数中创建新闭包的指令。
+   OP_CLOSURE指令必须使用最后一个可用的寄存器，
+   这样，如果它调用GC， GC就会知道当时哪些寄存器正在使用
 */
 static void codeclosure (LexState *ls, expdesc *v) {
+
+  //注意这里的函数其实是当前函数的上一个函数
+  //比如主函数 进入后 定义一个function 那么进入这个function的时候 这里的fs就指向主函数了
   FuncState *fs = ls->fs->prev;
+  // expression can put result in any register; info = instruction pc 
+
+  //luaK_codeABx 返回fs->pc 也就是指令的索引  内部会 在fs的Proto中的code数组放入一条指令 
+  //并且之后fs->pc +1
+  //存入expdesc的 u.info中
+  
+  //addprototype 的时候fs->np会增加 fs->np 就是函数内部包含的proto数量
+  //CLOSURE         0 0  这里是对的
   init_exp(v, VRELOCABLE, luaK_codeABx(fs, OP_CLOSURE, 0, fs->np - 1));
-  luaK_exp2nextreg(fs, v);  /* fix it at the last register */
+
+  //那么这时候 fs->freereg += 1
+
+  //调用之后v->u.info = fs->freereg  - 1;
+
+  /*
+         luaK_dischargevars(fs, e); //不做啥
+
+        freeexp(fs, e); 不做啥
+
+        //fs->freereg += n; 也就是
+        luaK_reserveregs(fs, 1);//  fs->freereg += 1;
+ 
+        exp2reg(fs, e, fs->freereg - 1);
+        exp2reg内部 会调用 discharge2reg函数实现以下：
+
+          case VRELOCABLE: {
+
+            //根据e.u.info来获取Proto结构中的指令
+            Instruction *pc = &getinstruction(fs, e);
+            
+            #define setarg(i,v,pos,size)	((i) = (((i)&MASK0(size,pos)) | \
+                      ((cast(Instruction, v)<<pos)&MASK1(size,pos))))
+      
+            #define SETARG_A(i,v)	setarg(i, v, POS_A, SIZE_A)
+            
+            SETARG_A(*pc, reg);  
+            break;
+          }
+          e->u.info = reg; //设置为寄存器
+          e->k = VNONRELOC;
+        
+  
+  */
+ //很关键 因为这里的fs是当前函数的上一个函数
+ //也就是说上一个函数有可能就是主函数
+  luaK_exp2nextreg(fs, v);  /* 放入最后一个寄存器 fix it at the last register */
 }
 
 
@@ -539,9 +653,10 @@ static void open_func (LexState *ls, FuncState *fs, BlockCnt *bl) {
   
   fs->ls = ls;
 
+  //很关键 让当前的ls的fs指向当前函数
   ls->fs = fs;
   
-  fs->pc = 0;
+  fs->pc = 0; //luaK_code 调用 指令放入code列表的时候 会增加
   fs->lasttarget = 0;
   fs->jpc = NO_JUMP;
   fs->freereg = 0;
@@ -626,6 +741,7 @@ static void statlist (LexState *ls) {
 
 static void fieldsel (LexState *ls, expdesc *v) {
   /* fieldsel -> ['.' | ':'] NAME */
+  //math.sin(1)  -- NAME = "math", fieldsel = ".sin"
   FuncState *fs = ls->fs;
   expdesc key;
   luaK_exp2anyregup(fs, v);
@@ -659,7 +775,16 @@ struct ConsControl {
   int tostore;  /* number of array elements pending to be stored */
 };
 
-
+//rec 是 ‌record（记录）‌ 的缩写
+/*
+    local config = {
+      version = "1.0",                  -- 静态键
+      ["lang_".."zh"] = "中文",         -- 字符串拼接键
+      [true] = "布尔值键",              -- 非字符串键
+      [io.stdin] = "文件对象键"         -- 对象作为键
+  }
+*/
+//在 recfield 规则中，rec 强调对表结构的‌字段定义‌，支持静态键（NAME）和动态键（[exp1]）两种形式
 static void recfield (LexState *ls, struct ConsControl *cc) {
   /* recfield -> (NAME | '['exp1']') = exp1 */
   FuncState *fs = ls->fs;
@@ -667,14 +792,17 @@ static void recfield (LexState *ls, struct ConsControl *cc) {
   expdesc key, val;
   int rkkey;
   if (ls->t.token == TK_NAME) {
+    // NAME解析
     checklimit(fs, cc->nh, MAX_INT, "items in a constructor");
     checkname(ls, &key);
   }
   else  /* ls->t.token == '[' */
-    yindex(ls, &key);
+    yindex(ls, &key); // exp1解析
   cc->nh++;
-  checknext(ls, '=');
+  checknext(ls, '='); // = 
+
   rkkey = luaK_exp2RK(fs, &key);
+
   expr(ls, &val);
   luaK_codeABC(fs, OP_SETTABLE, cc->t->u.info, rkkey, luaK_exp2RK(fs, &val));
   fs->freereg = reg;  /* free registers */
@@ -777,8 +905,11 @@ static void parlist (LexState *ls) {
     do {
       switch (ls->t.token) {
         case TK_NAME: {  /* param -> NAME */
+
+          //新的变量
+          //参数名会放入f的locvars数组中
           new_localvar(ls, str_checkname(ls));
-          nparams++;
+          nparams++; //多少参数
           break;
         }
         case TK_DOTS: {  /* param -> '...' */
@@ -790,8 +921,14 @@ static void parlist (LexState *ls) {
       }
     } while (!f->is_vararg && testnext(ls, ','));
   }
+
+  //nparams多少个参数
+  //设置当前fs->nactvar =
   adjustlocalvars(ls, nparams);
+  //参数数量
   f->numparams = cast_byte(fs->nactvar);
+
+  //这里freereg会+1
   luaK_reserveregs(fs, fs->nactvar);  /* reserve register for parameters */
 }
 
@@ -807,6 +944,8 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
   new_fs.f->linedefined = line;
 
   //funcstate 链表 链起来
+
+  //这时候ls->fs 就是new_fs
   open_func(ls, &new_fs, &bl);
 
   //先检查是不是( ，随后往后
@@ -820,11 +959,18 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
   parlist(ls);
   checknext(ls, ')');
 
+  //parlist内部 luaK_reserveregs(fs, fs->nactvar); 
+  //使得freereg增加 比如变成1
+  //内部的ls->fs 
   statlist(ls);
   
   new_fs.f->lastlinedefined = ls->linenumber;
+
+  //判断是不是以end,如果是end 那就往后
   check_match(ls, TK_END, TK_FUNCTION, line);
+
   codeclosure(ls, e);
+
   close_func(ls);
 }
 
@@ -862,6 +1008,7 @@ static void funcargs (LexState *ls, expdesc *f, int line) {
       constructor(ls, &args);
       break;
     }
+    //参数是字符串的 比如 test'a' 或者 test"a" 这种用字符串当做参数直接调用
     case TK_STRING: {  /* funcargs -> STRING */
       codestring(ls, &args, ls->t.seminfo.ts);
       luaX_next(ls);  /* must use 'seminfo' before 'next' */
@@ -876,10 +1023,35 @@ static void funcargs (LexState *ls, expdesc *f, int line) {
   if (hasmultret(args.k))
     nparams = LUA_MULTRET;  /* open call */
   else {
+
+    //这边生成指令 OP_LOADK
     if (args.k != VVOID)
       luaK_exp2nextreg(fs, &args);  /* close last argument */
+
+
     nparams = fs->freereg - (base+1);
   }
+  /*
+     function print()
+     end
+  
+    print("hello")
+    那么此时 base = 0  fs->freereg =2
+
+    其实这里我感觉可以把freereg看成索引
+  */
+
+  //生成OP_CALL指令
+
+  //比如print("hello") base= 0,nparams=1
+  //base ：被调用函数（函数闭包对象）在栈中的地址。
+  //参数B：函数参数数量
+  /*
+    参数B：函数参数数量。有两种情况：
+    为0时，表示参数从 A+1位置开始，即 ci->base 直到 L->top 位置，都做为函数的参数，因为参数有可能是另一个函数调用的返回值，在不知道返回值个数时，只能告诉编译器参数从 A+1 开始，到 L->top 之间的值都做为参数。比如，f2(f1())，f2的参数数量由f1的返回值决定，是可变的；
+    大于0时，表示函数参数的数量为 B-1 。
+  */
+  //参数C：函数返回值个数
   init_exp(f, VCALL, luaK_codeABC(fs, OP_CALL, base, nparams+1, 2));
   luaK_fixline(fs, line);
   fs->freereg = base+1;  /* call remove function and arguments and leaves
@@ -902,6 +1074,7 @@ static void primaryexp (LexState *ls, expdesc *v) {
     case '(': {
       int line = ls->linenumber;
 
+      //继续解析
       luaX_next(ls);
 
       expr(ls, v);
@@ -942,6 +1115,16 @@ static void suffixedexp (LexState *ls, expdesc *v) {
         luaK_indexed(fs, v, &key);
         break;
       }
+      /*
+        local person = { name = "Alice"}
+
+        person.greet = function(self,speech)
+                print("hello,"..self.name..speech)
+        end
+
+        person:greet("nice")
+      
+      */
       case ':': {  /* ':' NAME funcargs */
         expdesc key;
         luaX_next(ls);
@@ -951,6 +1134,9 @@ static void suffixedexp (LexState *ls, expdesc *v) {
         break;
       }
       case '(': case TK_STRING: case '{': {  /* funcargs */
+
+        //最后会把 寄存器的 地址放入a参数上
+        //这样在GETTBUP的时候才会把函数地址 放入A参数上
         luaK_exp2nextreg(fs, v);
         funcargs(ls, v, line);
         break;
@@ -964,6 +1150,10 @@ static void suffixedexp (LexState *ls, expdesc *v) {
 static void simpleexp (LexState *ls, expdesc *v) {
   /* simpleexp -> FLT | INT | STRING | NIL | TRUE | FALSE | ... |
                   constructor | FUNCTION body | suffixedexp */
+
+  /*
+        包含字面量（如 42、"text"）、表构造器（{}）、函数定义（function() end）等不可再分解的最小表达式单元
+  */
   switch (ls->t.token) {
     case TK_FLT: {
       init_exp(v, VKFLT, 0);
@@ -976,6 +1166,8 @@ static void simpleexp (LexState *ls, expdesc *v) {
       break;
     }
     case TK_STRING: {
+
+      //哦这边直接放入常量了
       codestring(ls, v, ls->t.seminfo.ts);
       break;
     }
@@ -1003,7 +1195,15 @@ static void simpleexp (LexState *ls, expdesc *v) {
       return;
     }
     case TK_FUNCTION: {
+      //匿名函数
+      /*
+        local square = function(n)
+            return n * n
+        end
+        print(square(5))  -- 输出:25
+      */
       luaX_next(ls);
+      //直接解析body了
       body(ls, v, 0, ls->linenumber);
       return;
     }
@@ -1021,7 +1221,7 @@ static UnOpr getunopr (int op) {
     case TK_NOT: return OPR_NOT;
     case '-': return OPR_MINUS;
     case '~': return OPR_BNOT;
-    case '#': return OPR_LEN;
+    case '#': return OPR_LEN; //长度
     default: return OPR_NOUNOPR;
   }
 }
@@ -1082,23 +1282,44 @@ static BinOpr subexpr (LexState *ls, expdesc *v, int limit) {
   BinOpr op;
   UnOpr uop;
   enterlevel(ls);
-  uop = getunopr(ls->t.token);
+
+  //ls->t.token = 292 代表 TK_NAME
+  uop = getunopr(ls->t.token);//比如 not
   if (uop != OPR_NOUNOPR) {
+    //unop subexpr
     int line = ls->linenumber;
     luaX_next(ls);
     subexpr(ls, v, UNARY_PRIORITY);
+
     luaK_prefix(ls->fs, uop, v, line);
   }
-  else simpleexp(ls, v);
+  else simpleexp(ls, v); 
+
+  /*
+    simpleexp
+    包含字面量（如 42、"text"）、表构造器（{}）、函数定义（function() end）等不可再分解的最小表达式单元
+  */
+
+
   /* expand while operators have priorities higher than 'limit' */
   op = getbinopr(ls->t.token);
   while (op != OPR_NOBINOPR && priority[op].left > limit) {
     expdesc v2;
     BinOpr nextop;
     int line = ls->linenumber;
-    luaX_next(ls);
+    /*
+      解析 a + b * c
+      首次进入时处理 +，其左优先级高于初始 limit=0
+      递归处理 b * c 时传入 + 的右优先级
+      乘法优先级高于加法右优先级，故先组合 b*c
+    */
+
+    luaX_next(ls); //读取1个字符
+
+    //处理第一个操作字符
     luaK_infix(ls->fs, op, v);
     /* read sub-expression with higher priority */
+   
     nextop = subexpr(ls, &v2, priority[op].right);
     luaK_posfix(ls->fs, op, v, &v2, line);
     op = nextop;
@@ -1418,12 +1639,21 @@ static void test_then_block (LexState *ls, int *escapelist) {
   FuncState *fs = ls->fs;
   expdesc v;
   int jf;  /* instruction to skip 'then' code (if condition is false) */
-  luaX_next(ls);  /* skip IF or ELSEIF */
+  //读取下一个token
+  luaX_next(ls);  /* 跳过if 或者else if skip IF or ELSEIF */
+
+  //读取cond
   expr(ls, &v);  /* read condition */
+
+  //检测是否是then
   checknext(ls, TK_THEN);
   if (ls->t.token == TK_GOTO || ls->t.token == TK_BREAK) {
+
     luaK_goiffalse(ls->fs, &v);  /* will jump to label if condition is true */
+    
     enterblock(fs, &bl, 0);  /* must enter block before 'goto' */
+
+    //处理goto 和break
     gotostat(ls, v.t);  /* handle goto/break */
     while (testnext(ls, ';')) {}  /* skip colons */
     if (block_follow(ls, 0)) {  /* 'goto' is the entire block? */
@@ -1446,16 +1676,26 @@ static void test_then_block (LexState *ls, int *escapelist) {
   luaK_patchtohere(fs, jf);
 }
 
-
+/*
+ if exp then block {elseif exp then block} [else block] end
+这里表明if后接表达式，然后then关键词，后续接一个block，至于是否有elseif/else都可以，最后以end收尾。
+*/
 static void ifstat (LexState *ls, int line) {
   /* ifstat -> IF cond THEN block {ELSEIF cond THEN block} [ELSE block] END */
   FuncState *fs = ls->fs;
   int escapelist = NO_JUMP;  /* exit list for finished parts */
-  test_then_block(ls, &escapelist);  /* IF cond THEN block */
+
+  test_then_block(ls, &escapelist);  /* IF cond THEN block */ //也就是if cond then block
+
+  // //{elseif exp then block} 被{}包起来的，表示它可以重复0次或者多次
   while (ls->t.token == TK_ELSEIF)
     test_then_block(ls, &escapelist);  /* ELSEIF cond THEN block */
+
+  //[else block] 包含在[]内的内容，表示可以被省略或者只出现一次。
   if (testnext(ls, TK_ELSE))
     block(ls);  /* 'else' part */
+  
+
   check_match(ls, TK_END, TK_IF, line);
   luaK_patchtohere(fs, escapelist);  /* patch escape list to 'if' end */
 }
@@ -1478,22 +1718,31 @@ static void localstat (LexState *ls) {
   int nexps;
   expdesc e;
   do {
+    //放入f->locvars中
     new_localvar(ls, str_checkname(ls));
     nvars++;
   } while (testnext(ls, ','));
+
+  //如果读到= 字符 那么 就继续读下一个
   if (testnext(ls, '='))
-    nexps = explist(ls, &e);
+    nexps = explist(ls, &e); //到这里已经读到=后面的字符了
   else {
     e.k = VVOID;
     nexps = 0;
   }
+
+  //local i = 1 这时候 e.k= VKINT
+
   adjust_assign(ls, nvars, nexps, &e);
+
+  //nvars代表几个局部变量
   adjustlocalvars(ls, nvars);
 }
 
 
 static int funcname (LexState *ls, expdesc *v) {
   /* funcname -> NAME {fieldsel} [':' NAME] */
+  //math.sin(1)  -- NAME = "math", fieldsel = ".sin"
   int ismethod = 0;
   singlevar(ls, v);
   while (ls->t.token == '.')
@@ -1514,8 +1763,20 @@ static void funcstat (LexState *ls, int line) {
     继续下一个词法分析
   */
   luaX_next(ls);  /* skip FUNCTION */
+
+  //方法名解析
   ismethod = funcname(ls, &v);
+
+  //内部生成 比如  CLOSURE         0 0     ; 0x561c0c5b5e00
   body(ls, &b, ismethod, line);
+
+
+  //到这里ls-fs就指向原来的了
+  //比如function print()  那么这时候print函数名放入了全局表中
+  //这时候b 的类型为VRELOCABLE
+  //内部会生成指令
+
+  //类似  SETTABUP        0 -1 0  ; _ENV "print"
   luaK_storevar(ls->fs, &v, &b);
   luaK_fixline(ls->fs, line);  /* definition "happens" in the first line */
 }
@@ -1532,6 +1793,8 @@ static void exprstat (LexState *ls) {
   }
   else {  /* stat -> func */
     check_condition(ls, v.v.k == VCALL, "syntax error");
+
+    //这边设置了1 所以输出的指令为 CALL            0 2 1
     SETARG_C(getinstruction(fs, &v.v), 1);  /* call statement uses no results */
   }
 }
@@ -1579,6 +1842,8 @@ static void statement (LexState *ls) {
       break;
     }
     case TK_IF: {  /* stat -> ifstat */
+
+      //读取到if
       ifstat(ls, line);
       break;
     }
@@ -1605,6 +1870,8 @@ static void statement (LexState *ls) {
       break;
     }
     case TK_LOCAL: {  /* stat -> localstat */
+
+      //跳过local关键字 继续查找下个字符
       luaX_next(ls);  /* skip LOCAL */
       if (testnext(ls, TK_FUNCTION))  /* local function? */
         localfunc(ls);
@@ -1651,8 +1918,15 @@ static void mainfunc (LexState *ls, FuncState *fs) {
   open_func(ls, fs, &bl);
   fs->f->is_vararg = 1;  /* main function is always declared vararg */
   init_exp(&v, VLOCAL, 0);  /* create and... */
+
+  //设置环境 的upvalue
+  //luaX_setinput的时候 把ls->envn指向_ENV
+  //此时 ls->envn  就是 指向 _ENV
+  //这时候fs->f[0] 就是 _ENV
   newupvalue(fs, ls->envn, &v);  /* ...set environment upvalue */
   luaC_objbarrier(ls->L, fs->f, ls->envn);
+
+  //读取第一个token
   luaX_next(ls);  /* read first token */
 
 
@@ -1698,8 +1972,10 @@ LClosure *luaY_parser (lua_State *L, ZIO *z, Mbuffer *buff,
   //，然后会对Chunk的内容进⾏编译，并且将编译的结果存⼊LClosure结构的Proto成员结构中
   //top ++
   luaD_inctop(L);
+  
   lexstate.h = luaH_new(L);  /* create table for scanner */
   sethvalue(L, L->top, lexstate.h);  /* anchor it */
+
   luaD_inctop(L); //top ++
 
   //这里首先创建了一个Proto ，

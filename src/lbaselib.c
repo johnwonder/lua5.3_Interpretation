@@ -24,12 +24,24 @@
 static int luaB_print (lua_State *L) {
   int n = lua_gettop(L);  /* number of arguments */
   int i;
+
+  //获取tostring后 放到L->top处
   lua_getglobal(L, "tostring");
   for (i=1; i<=n; i++) {
     const char *s;
     size_t l;
+
+    //获取真正调用的函数 因为上面已经把tostring放入后 top+1了
+    //所以这时候调用的其实是tostring
+    //获取top-1处的 放入top处
+    //top++
     lua_pushvalue(L, -1);  /* function to be called */
+
+    //获取参数
+    //因为i 大于0  所以index2addr 里获取的是 TValue *o = ci->func + idx;
     lua_pushvalue(L, i);   /* value to print */
+
+    //真正调用
     lua_call(L, 1, 1);
     s = lua_tolstring(L, -1, &l);  /* get result */
     if (s == NULL)

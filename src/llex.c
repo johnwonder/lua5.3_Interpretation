@@ -178,6 +178,8 @@ void luaX_setinput (lua_State *L, LexState *ls, ZIO *z, TString *source,
   ls->linenumber = 1;
   ls->lastline = 1;
   ls->source = source;
+
+  //很关键 print就是从这里来  LUA_ENV = _ENV
   ls->envn = luaS_newliteral(L, LUA_ENV);  /* get env name */
   luaZ_resizebuffer(ls->L, ls->buff, LUA_MINBUFFER);  /* initialize buffer */
 }
@@ -236,11 +238,17 @@ static int read_numeral (LexState *ls, SemInfo *seminfo) {
       save_and_next(ls);
     else break;
   }
+
+  //存入一个\0字符
   save(ls, '\0');
+
+  //转出整数
   if (luaO_str2num(luaZ_buffer(ls->buff), &obj) == 0)  /* format error? */
     lexerror(ls, "malformed number", TK_FLT);
   if (ttisinteger(&obj)) {
     seminfo->i = ivalue(&obj);
+
+    //返回整数
     return TK_INT;
   }
   else {
@@ -381,7 +389,7 @@ static void read_string (LexState *ls, int del, SemInfo *seminfo) {
       case EOZ:
         lexerror(ls, "unfinished string", TK_EOS);
         break;  /* to avoid warnings */
-      case '\n':
+      case '\n': /* 十进制10 就是换行符*/
       case '\r':
         lexerror(ls, "unfinished string", TK_STRING);
         break;  /* to avoid warnings */
@@ -422,6 +430,7 @@ static void read_string (LexState *ls, int del, SemInfo *seminfo) {
          next(ls);
          /* go through */
        only_save:
+         //#define luaZ_buffremove(buff,i)	((buff)->n -= (i))
          luaZ_buffremove(ls->buff, 1);  /* remove '\\' */
          save(ls, c);
          /* go through */
@@ -458,6 +467,7 @@ static int llex (LexState *ls, SemInfo *seminfo) {
         break;
       }
       case ' ': case '\f': case '\t': case '\v': {  /* spaces */
+        //空格继续读取下一个字符
         next(ls);
         break;
       }
@@ -552,12 +562,16 @@ static int llex (LexState *ls, SemInfo *seminfo) {
           do {
             save_and_next(ls);
           } while (lislalnum(ls->current));
+          //读到这边比如print("")
+          //那么这时候token为()
 
           //luaX_newstring 会从缓存中去查找 luaX_init
           ts = luaX_newstring(ls, luaZ_buffer(ls->buff),
                                   luaZ_bufflen(ls->buff));
+          //这边就存放标识符了，比如关键字或者变量，方法名等。
           seminfo->ts = ts;
           if (isreserved(ts))  /* reserved word? */
+            //比如if
             return ts->extra - 1 + FIRST_RESERVED;
           else {
             return TK_NAME;
