@@ -83,6 +83,11 @@ typedef struct stringtable {
 
 
 /*
+   一个调用的信息。
+   当线程产生时，‘func’被调整为假装顶部函数的堆栈中只有产生的值。
+   在这种情况下，实际的‘func’值保存在‘extra’字段中。
+
+   当一个函数使用延续函数调用另一个函数时，‘extra’保留函数索引，以便在出现错误时，可以使用正确的顶部调用延续函数
 ** Information about a call.
 ** When a thread yields, 'func' is adjusted to pretend that the
 ** top function has only the yielded values in its stack; in that
@@ -92,14 +97,14 @@ typedef struct stringtable {
 ** function can be called with the correct top.
 */
 typedef struct CallInfo {
-  StkId func;  /* function index in the stack */
-  StkId	top;  /* top for this function */
-  struct CallInfo *previous, *next;  /* dynamic call link */
+  StkId func;  /* 栈中的函数索引  function index in the stack */
+  StkId	top;  /* 当前函数的top top for this function */
+  struct CallInfo *previous, *next;  /*动态调用链接 dynamic call link */
   union {
-    struct {  /* only for Lua functions */
+    struct {  /* 只是为lua函数 only for Lua functions */
       StkId base;  /* base for this function 其指向了Lua闭包实例的下⼀个栈位置*/
       const Instruction *savedpc;/* 指向了Proto结构的code列表中的第⼀个指令*/
-    } l;
+    } l; 
     struct {  /* only for C functions */
       lua_KFunction k;  /* continuation in case of yields */
       ptrdiff_t old_errfunc;
@@ -115,13 +120,13 @@ typedef struct CallInfo {
 /*
 ** Bits in CallInfo status
 */
-#define CIST_OAH	(1<<0)	/* original value of 'allowhook' */
-#define CIST_LUA	(1<<1)	/* call is running a Lua function */
+#define CIST_OAH	(1<<0)	/* 允许hook的原始值 original value of 'allowhook' */
+#define CIST_LUA	(1<<1)	/* 调用在执行lua函数 call is running a Lua function */
 #define CIST_HOOKED	(1<<2)	/* call is running a debug hook */
 #define CIST_FRESH	(1<<3)	/* call is running on a fresh invocation
                                    of luaV_execute */
-#define CIST_YPCALL	(1<<4)	/* call is a yieldable protected call */
-#define CIST_TAIL	(1<<5)	/* call was tail called */
+#define CIST_YPCALL	(1<<4)	/* 调用 call is a yieldable protected call */
+#define CIST_TAIL	(1<<5)	/*  call was tail called */
 #define CIST_HOOKYIELD	(1<<6)	/* last hook called yielded */
 #define CIST_LEQ	(1<<7)  /* using __lt for __le */
 #define CIST_FIN	(1<<8)  /* call is running a finalizer */
@@ -181,10 +186,10 @@ typedef struct global_State {
   lu_byte gcrunning;  /* GC是否在运行 true if GC is running */
 
 
-  GCObject *allgc;  /* list of all collectable objects */
+  GCObject *allgc;  /* 所有垃圾收集对象 list of all collectable objects */
   GCObject **sweepgc;  /* current position of sweep in list */
   GCObject *finobj;  /* list of collectable objects with finalizers */
-  GCObject *gray;  /* list of gray objects */
+  GCObject *gray;  /* 灰色对象列表 list of gray objects */
   GCObject *grayagain;  /* list of objects to be traversed atomically */
   GCObject *weak;  /* list of tables with weak values */
   GCObject *ephemeron;  /* list of ephemeron tables (weak keys) */

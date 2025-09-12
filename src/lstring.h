@@ -23,18 +23,31 @@
 
 /*
 ** test whether a string is a reserved word
+   测试一个字符串是否是关键字
+
+   短字符串且extra大于0
 */
 #define isreserved(s)	((s)->tt == LUA_TSHRSTR && (s)->extra > 0)
 
 
 /*
 ** equality for short strings, which are always internalized
+   短字符串
+
+   因为会缓存 所以只要比较地址
+
+   地址相同 字符串就相同
 */
 #define eqshrstr(a,b)	check_exp((a)->tt == LUA_TSHRSTR, (a) == (b))
 
 
+/* 字符串hash运算 */
 LUAI_FUNC unsigned int luaS_hash (const char *str, size_t l, unsigned int seed);
+
+/* 长字符串的hash运算 */
 LUAI_FUNC unsigned int luaS_hashlongstr (TString *ts);
+
+/* 长字符串的相等判断 */
 LUAI_FUNC int luaS_eqlngstr (TString *a, TString *b);
 LUAI_FUNC void luaS_resize (lua_State *L, int newsize);
 LUAI_FUNC void luaS_clearcache (global_State *g);

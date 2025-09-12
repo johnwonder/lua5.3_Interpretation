@@ -12,6 +12,15 @@
 
 /*
    表的实现（数组，对象，哈希表）
+   表在两个部分保存它的元素： 数组部分和hash部分。
+   非负整数键都是保存在数组部分的候选键
+   数组的实际大小是最大的“n”，使得1到n之间超过一半的槽被使用
+   哈希使用了Brent变量的链式散点表的混合
+
+   这些表的一个主要不变量是：
+   如果一个元素不在它的主要位置（即它的哈希给它的“原始”位置），
+   然后碰撞元素（hash值一致的）就处于自己的主要位置。
+   因此，即使负载系数达到100%，性能仍然很好。
 ** Implementation of tables (aka arrays, objects, or hash tables).
 ** Tables keep its elements in two parts: an array part and a hash part.
 ** Non-negative integer keys are all candidates to be kept in the array
@@ -43,9 +52,15 @@
 /*
 ** Maximum size of array part (MAXASIZE) is 2^MAXABITS. MAXABITS is
 ** the largest integer such that MAXASIZE fits in an unsigned int.
-  数组部分的最大大小（MAXASIZE）是2^MAXABITS。MAXABITS是最大的整数，使得MAXASIZE适合于无符号整型。
+   数组部分的最大大小（MAXASIZE）是2^MAXABITS。
+   MAXABITS是最大的整数，使得MAXASIZE适合于无符号整型。
+
+   int类型的字节大小（比如4个字节）乘以 字节的位数（比如8位）= 32
+
 */
 #define MAXABITS	cast_int(sizeof(int) * CHAR_BIT - 1)
+
+//数组部分的最大大小
 #define MAXASIZE	(1u << MAXABITS)
 
 /*
@@ -53,6 +68,10 @@
 ** integer such that 2^MAXHBITS fits in a signed int. (Note that the
 ** maximum number of elements in a table, 2^MAXABITS + 2^MAXHBITS, still
 ** fits comfortably in an unsigned int.)
+
+   hash部分的最大大小。
+   MAXHBITS是最大的整数，使得2^MAXHBITS可以放入有符号整型中
+  （注意，表中的最大元素数2^MAXABITS + 2^MAXHBITS仍然适合unsigned int类型。）
 */
 #define MAXHBITS	(MAXABITS - 1)
 
@@ -67,21 +86,40 @@
 #define sizenode(t)	(twoto((t)->lsizenode))
 
 #define gnode(t,i)	(&(t)->node[i])
+
+
+  sizenode就是根据表的lsizenode 计算表的hash部分的大小 就是 2^lsizenode
+
+  lmod取模运算 取n和2^lsizenode的余数 以此就得到了表的hash部分的索引
+
+  当 size 为 2 的幂时（如 2、4、8），
+  (size)-1 的二进制形式为全 1（例如 size=8 时 (size)-1=0b111），此时 s & (size-1) 的效果等价于 s % size，但效率更高。
+  这种技巧常用于哈希表或环形缓冲区的索引计算。
+
+   size 非 2 的幂，结果与取模运算不同（例如 5 & 3=1，而 5 % 3=2）。
+
+  当 size为5时，那么 size-1为4 = 0b100
 */
 #define hashpow2(t,n)		(gnode(t, lmod((n), sizenode(t))))
 
+// 根据字符串的hash值和 表的大小做取模运算 获取字符串在表的hash部分的索引
 #define hashstr(t,str)		hashpow2(t, (str)->hash)
+
+// 根据boolean值 和表的大小做取模运算 获取字符串在表的hash部分的索引
 #define hashboolean(t,p)	hashpow2(t, p)
+
+// 根据int值 和表的大小做取模运算 获取字符串在表的hash部分的索引
 #define hashint(t,i)		hashpow2(t, i)
 
 
 /*
 ** for some types, it is better to avoid modulus by power of 2, as
 ** they tend to have many 2 factors.
+   对于某些类型，最好避免2的幂模数，因为它们往往有许多2因子
 */
 #define hashmod(t,n)	(gnode(t, ((n) % ((sizenode(t)-1)|1))))
 
-
+// 获取指针 在表的hash部分的索引
 #define hashpointer(t,p)	hashmod(t, point2uint(p))
 
 
@@ -728,7 +766,7 @@ const TValue *luaH_get (Table *t, const TValue *key) {
       */
       lua_Integer k;
       if (luaV_tointeger(key, &k, 0)) /*索引是int index is int? */
-        return luaH_getint(t, k);  /* use specialized version */
+        return luaH_getint(t, k);  /*使用特定版本 use specialized version */
       /* else... */
     }  /* FALLTHROUGH */
     default:
